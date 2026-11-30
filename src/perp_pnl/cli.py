@@ -20,8 +20,11 @@ def _decimal(value: str) -> Decimal:
 
 
 def _build_ledger(args: argparse.Namespace) -> Ledger:
+    starts: dict[str, Decimal] = {}
     if args.format == "hyperliquid":
         fills = hyperliquid.read_fills(args.fills, symbol=args.symbol)
+    elif args.format == "hyperliquid-json":
+        fills, starts = hyperliquid.read_fills_json(args.fills, symbol=args.symbol)
     elif args.format == "canonical":
         fills = canonical.read_fills(args.fills)
         if args.symbol:
@@ -33,8 +36,30 @@ def _build_ledger(args: argparse.Namespace) -> Ledger:
         suffix = f" for {args.symbol}" if args.symbol else ""
         raise SystemExit(f"no fills in {args.fills}{suffix}")
 
-    ledger = Ledger(avg_entry_quantum=args.avg_entry_quantum)
-    ledger.apply_many(fills)
+    openings = canonical.read_openings(args.openings) if args.openings else {}
+    missing: list[str] = []
+    for sym, qty in sorted(starts.items()):
+        if qty == 0:
+            continue
+        opening = openings.get(sym)
+        if opening is None:
+            missing.append(f"{sym} start_qty={qty}")
+        elif opening.qty != qty:
+            raise SystemExit(
+                f"opening qty mismatch for {sym}: "
+                f"statement={qty} openings={opening.qty}"
+            )
+    if missing:
+        raise SystemExit(
+            "opening basis required for: "
+            + ", ".join(missing)
+            + "; pass --openings symbol,qty,avg_entry"
+        )
+
+    ledger = Ledger(
+        openings=openings.values(), avg_entry_quantum=args.avg_entry_quantum
+    )
+    ledger.apply_many(fills, sort_by_time=args.format != "hyperliquid-json")
     if args.funding:
         for event in canonical.read_funding(args.funding):
             if args.symbol and event.symbol != args.symbol:
@@ -46,6 +71,8 @@ def _build_ledger(args: argparse.Namespace) -> Ledger:
 def _summary_json(summary) -> dict:
     return {
         "symbol": summary.symbol,
+        "opening_qty": str(summary.opening_qty),
+        "opening_avg_entry": str(summary.opening_avg_entry),
         "fills": summary.fills,
         "compared": summary.compared_fills,
         "computed_realized": str(summary.computed_realized),
@@ -82,9 +109,15 @@ def _parser() -> argparse.ArgumentParser:
 
     rec = sub.add_parser("reconcile", help="reconcile fills against a statement")
     rec.add_argument(
-        "--format", choices=("hyperliquid", "canonical"), default="hyperliquid"
+        "--format",
+        choices=("hyperliquid", "hyperliquid-json", "canonical"),
+        default="hyperliquid",
     )
-    rec.add_argument("--fills", required=True, help="fills CSV path")
+    rec.add_argument("--fills", required=True, help="fills CSV or JSON path")
+    rec.add_argument(
+        "--openings",
+        help="opening positions CSV: symbol,qty,avg_entry",
+    )
     rec.add_argument("--funding", help="canonical funding CSV: ts,symbol,amount")
     rec.add_argument("--symbol", help="limit to one symbol")
     rec.add_argument("--tol", type=_decimal, default=Decimal("0.01"))

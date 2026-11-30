@@ -23,6 +23,8 @@ class Break:
 @dataclass(frozen=True, slots=True)
 class SymbolSummary:
     symbol: str
+    opening_qty: Decimal
+    opening_avg_entry: Decimal
     fills: int
     compared_fills: int
     computed_realized: Decimal
@@ -115,9 +117,14 @@ def reconcile(
                 )
         breaks.sort(key=lambda b: abs(b.delta), reverse=True)
 
+        opening_qty, opening_avg = ledger.initial.get(
+            sym, (Decimal("0"), Decimal("0"))
+        )
         summaries.append(
             SymbolSummary(
                 symbol=sym,
+                opening_qty=opening_qty,
+                opening_avg_entry=opening_avg,
                 fills=len(results),
                 compared_fills=len(compared),
                 computed_realized=computed_realized,
@@ -158,6 +165,13 @@ def format_markdown(
         )
     lines.append("")
     lines.append(f"result: {'OK' if all(s.ok for s in summaries) else 'BREAKS'}")
+    opened = [s for s in summaries if s.opening_qty != 0]
+    if opened:
+        basis = "; ".join(
+            f"{s.symbol} {_fmt(s.opening_qty)} @ {_fmt(s.opening_avg_entry)}"
+            for s in opened
+        )
+        lines.append(f"opening basis: {basis}")
     if any(s.compared_fills and s.compared_fills < s.fills for s in summaries):
         lines.append("")
         lines.append("note: partial statement; aggregate comparison skipped for those symbols.")

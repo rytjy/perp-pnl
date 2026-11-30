@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from perp_pnl.adapters import canonical, htx, hyperliquid
-from perp_pnl.models import Side
+from perp_pnl.models import OpeningPosition, Side
 
 
 def write_temp(text: str) -> str:
@@ -91,6 +92,108 @@ class HtxTest(unittest.TestCase):
         try:
             with self.assertRaises(ValueError):
                 htx.read_funding_rates(path, "BTC")
+        finally:
+            os.unlink(path)
+
+
+class OpeningsTest(unittest.TestCase):
+    def test_read_openings(self):
+        path = write_temp("symbol,qty,avg_entry\nBTC,1,100\nETH,-0.5,2000\n")
+        try:
+            openings = canonical.read_openings(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(openings["BTC"], OpeningPosition("BTC", D("1"), D("100")))
+        self.assertEqual(openings["ETH"].qty, D("-0.5"))
+
+    def test_duplicate_symbol_fails(self):
+        path = write_temp("symbol,qty,avg_entry\nBTC,1,100\nBTC,2,100\n")
+        try:
+            with self.assertRaises(ValueError):
+                canonical.read_openings(path)
+        finally:
+            os.unlink(path)
+
+
+class HyperliquidJsonTest(unittest.TestCase):
+    def test_read_json_and_starts(self):
+        data = [
+            {
+                "coin": "ETH",
+                "time": 1782453305791,
+                "side": "B",
+                "px": "1900.0",
+                "sz": "0.001",
+                "startPosition": "0.0624",
+                "closedPnl": "0.0",
+                "fee": "0.001",
+                "tid": 1,
+            },
+            {
+                "coin": "ETH",
+                "time": 1782453327475,
+                "side": "A",
+                "px": "1910.0",
+                "sz": "0.001",
+                "startPosition": "0.0634",
+                "closedPnl": "0.0104",
+                "fee": "0.001",
+                "tid": 2,
+            },
+        ]
+        path = write_temp(json.dumps(data))
+        try:
+            fills, starts = hyperliquid.read_fills_json(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(starts["ETH"], D("0.0624"))
+        self.assertEqual(len(fills), 2)
+        self.assertEqual(fills[1].side, Side.SELL)
+
+    def test_same_timestamp_is_reordered(self):
+        data = [
+            {"coin": "ETH", "time": 1000, "side": "B", "px": "100", "sz": "0.0157", "startPosition": "0.0467", "closedPnl": "0", "fee": "0", "tid": 1},
+            {"coin": "ETH", "time": 1000, "side": "B", "px": "100", "sz": "0.0067", "startPosition": "0.0", "closedPnl": "0", "fee": "0", "tid": 2},
+            {"coin": "ETH", "time": 1000, "side": "B", "px": "100", "sz": "0.04", "startPosition": "0.0067", "closedPnl": "0", "fee": "0", "tid": 3},
+            {"coin": "ETH", "time": 1000, "side": "B", "px": "100", "sz": "0.0006", "startPosition": "0.0624", "closedPnl": "0", "fee": "0", "tid": 4},
+        ]
+        path = write_temp(json.dumps(data))
+        try:
+            fills, starts = hyperliquid.read_fills_json(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(starts["ETH"], D("0"))
+        self.assertEqual([f.qty for f in fills], [D("0.0067"), D("0.04"), D("0.0157"), D("0.0006")])
+
+    def test_start_position_gap_fails(self):
+        data = [
+            {
+                "coin": "BTC",
+                "time": 1782453305791,
+                "side": "B",
+                "px": "100.0",
+                "sz": "1",
+                "startPosition": "0",
+                "closedPnl": "0",
+                "fee": "0",
+                "tid": 1,
+            },
+            {
+                "coin": "BTC",
+                "time": 1782453327475,
+                "side": "B",
+                "px": "100.0",
+                "sz": "1",
+                "startPosition": "0.5",
+                "closedPnl": "0",
+                "fee": "0",
+                "tid": 2,
+            },
+        ]
+        path = write_temp(json.dumps(data))
+        try:
+            with self.assertRaises(ValueError):
+                hyperliquid.read_fills_json(path)
         finally:
             os.unlink(path)
 

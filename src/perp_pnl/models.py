@@ -63,6 +63,23 @@ class Fill:
 
 
 @dataclass(frozen=True, slots=True)
+class OpeningPosition:
+    """Position held before the first fill in a statement window."""
+
+    symbol: str
+    qty: Decimal
+    avg_entry: Decimal
+
+    def __post_init__(self) -> None:
+        if not self.symbol:
+            raise ValueError("OpeningPosition.symbol is required")
+        if self.qty == 0:
+            raise ValueError("OpeningPosition.qty must be non-zero")
+        if self.avg_entry <= 0:
+            raise ValueError("OpeningPosition.avg_entry must be positive")
+
+
+@dataclass(frozen=True, slots=True)
 class Funding:
     ts: datetime
     symbol: str

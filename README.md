@@ -26,7 +26,9 @@ ccxt#27155). This package is one independent ledger: fills in, statement out.
 - No FIFO/LIFO tax lots (average cost only, matching most perp UIs).
 - No cross-margin interest, borrow, options or spot.
 - No claim of exchange parity beyond the fields present in the statement.
-- No opening-basis import yet: the engine assumes the first fill starts from flat.
+- No automatic inference of opening cost basis. A mid-window start must be
+  supplied explicitly via `--openings`; the Hyperliquid JSON adapter refuses to
+  proceed without it.
 
 ## Quick start
 
@@ -37,15 +39,26 @@ cd /root/perp-pnl
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-Reconcile the real Hyperliquid export used for the first proof:
+Reconcile the real Hyperliquid export used for the first proof. The raw JSON is
+authoritative because it carries `startPosition`; the CSV path preserves file
+order and is kept for compatibility:
 
 ```bash
 PYTHONPATH=src python3 -m perp_pnl reconcile \
-  --format hyperliquid \
-  --fills /root/defi-practice/hunt-kit/trading_edge/fills.csv
+  --format hyperliquid-json \
+  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json
 ```
 
 Expected tail: `result: OK`. Exit code 0.
+
+For a statement that truly starts mid-position, add an opening basis:
+
+```bash
+PYTHONPATH=src python3 -m perp_pnl reconcile \
+  --format hyperliquid-json \
+  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json \
+  --openings openings.csv
+```
 
 Check a funding-rate series (real HTX BTC rates, constant-position assumption):
 
@@ -58,8 +71,8 @@ PYTHONPATH=src python3 -m perp_pnl funding \
 
 ## Verified run (2026-11-30)
 
-Source: `/root/defi-practice/hunt-kit/trading_edge/fills.csv`
-(236 fills, 5 symbols, Hyperliquid).
+Source: `/root/defi-practice/hunt-kit/trading_edge/raw_fills.json`
+(236 fills, 5 symbols, Hyperliquid). The CSV export produces the same table.
 
 | symbol | fills | computed realized | statement closedPnl | delta | fees | breaks |
 |---|---:|---:|---:|---:|---:|---:|
@@ -69,7 +82,7 @@ Source: `/root/defi-practice/hunt-kit/trading_edge/fills.csv`
 | HYPE | 19 | 3.33396 | 3.33396 | 0 | 0.746219 | 0 |
 | XRP | 4 | 0.0287 | 0.0287 | 0 | 0.018971 | 0 |
 
-Result at tolerance **0.01 USDT**: OK. 20 unit tests pass.
+Result at tolerance **0.01 USDT**: OK. 30 unit tests pass.
 
 ### Honest limits of this proof
 
@@ -79,15 +92,34 @@ Result at tolerance **0.01 USDT**: OK. 20 unit tests pass.
    simple 0.1 or 6-significant-digit truncation does not reproduce it; the exact
    Decimal average is the more defensible model. Statement-level tolerance is
    therefore 0.01, not 1e-6.
-2. **ETH and HYPE start mid-position.** The raw export shows
-   `startPosition=0.0624` for ETH and `-1.62` for HYPE on the first fill. This
-   skeleton starts every symbol from flat, so those two rows are not proof of
-   opening-basis handling; their aggregate happens to fall within 0.01.
-   An opening-position import is the next required feature before trusting them.
+2. **The CSV is not in execution order.** Same-millisecond fills are permuted
+   (ETH's first four rows are one example). The JSON adapter reconstructs the
+   true order from `startPosition`; it shows all five symbols start flat. The
+   CSV path preserves file order, which happens to reconcile here because the
+   permuted fills only reduce a position, but it is not authoritative for flips.
+   Opening-basis support exists for statements that truly start mid-position and
+   is covered by unit tests.
 3. **Funding is absent from this export.** The HTX funding check runs on a real
    rate series (6,458 intervals, 2020-10-21 to 2026-08-15) but uses a constant
    position/mark assumption. End-to-end funding reconciliation needs a statement
    with funding rows.
+
+## Opening positions
+
+If the statement starts with an open position, supply it explicitly:
+
+```csv
+symbol,qty,avg_entry
+ETH,0.0624,2100.0
+```
+
+`qty` is signed (> 0 long, < 0 short); `avg_entry` is the cost basis in quote
+currency. Numbers above are illustrative, not from the real account.
+
+The Hyperliquid JSON adapter checks every fill's `startPosition` against the
+position reconstructed from previous fills and fails on a gap. If a symbol starts
+non-flat and no opening is supplied, the command exits with the required symbols
+and quantities instead of silently assuming a flat start.
 
 ## Sign conventions
 
@@ -127,19 +159,17 @@ Hyperliquid fills: `dt,coin,dir,side,px,sz,fee,closedPnl`; `A` is sell (ask),
 
 ```
 src/perp_pnl/
-  models.py        Fill, Funding, FundingRate, Position, Side
-  engine.py        apply_fill, funding_amount, Ledger
+  models.py        Fill, Funding, FundingRate, OpeningPosition, Position, Side
+  engine.py        apply_fill, funding_amount, Ledger (with opening positions)
   reconcile.py     per-fill and aggregate comparison
   cli.py           reconcile / funding commands
   adapters/        canonical.py, hyperliquid.py, htx.py
-tests/             20 tests, including the real export
+tests/             30 tests, including the real export
 examples/          canonical CSV samples
 ```
 
 ## Next steps
 
-1. Opening-position import (`start_qty`, `start_avg_entry`) and a break when the
-   first fill's implied position is not flat.
-2. Funding statement adapter; reconcile `funding` against exchange rows.
-3. Add a second venue (HTX fills export) and compare the same engine.
-4. Only after 1-3: package metadata, CI, and a public README without local paths.
+1. Funding statement adapter; reconcile `funding` against exchange rows.
+2. Add a second venue (HTX fills export) and compare the same engine.
+3. Only after 1-2: package metadata, CI, and a public README without local paths.

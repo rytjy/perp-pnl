@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from ..models import Fill, Funding, Side
+from ..models import Fill, Funding, OpeningPosition, Side
 
 FILL_REQUIRED = ("ts", "symbol", "side", "qty", "price")
 FUNDING_REQUIRED = ("ts", "symbol", "amount")
@@ -101,3 +101,24 @@ def read_funding(path: str | Path) -> list[Funding]:
     if not events:
         raise ValueError(f"{path}: no funding events")
     return events
+
+
+def read_openings(path: str | Path) -> dict[str, OpeningPosition]:
+    """Read opening positions: symbol,qty,avg_entry."""
+    openings: dict[str, OpeningPosition] = {}
+    for line, row in _rows(path, ("symbol", "qty", "avg_entry")):
+        try:
+            symbol = row["symbol"].strip()
+            opening = OpeningPosition(
+                symbol=symbol,
+                qty=_dec(row["qty"]),
+                avg_entry=_dec(row["avg_entry"]),
+            )
+        except Exception as exc:
+            raise ValueError(f"{path}:{line}: {exc}") from exc
+        if symbol in openings:
+            raise ValueError(f"{path}:{line}: duplicate opening for {symbol}")
+        openings[symbol] = opening
+    if not openings:
+        raise ValueError(f"{path}: no opening positions")
+    return openings

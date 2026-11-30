@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 
-from .models import Fill, Funding, Position, Side
+from .models import Fill, Funding, OpeningPosition, Position, Side
 
 
 class DuplicateFillError(ValueError):
@@ -107,17 +108,37 @@ def funding_amount(position_qty: Decimal, mark_price: Decimal, rate: Decimal) ->
 class Ledger:
     """Ordered application of fills and funding events."""
 
-    def __init__(self, avg_entry_quantum: Decimal | None = None) -> None:
+    def __init__(
+        self,
+        openings: Iterable[OpeningPosition] = (),
+        avg_entry_quantum: Decimal | None = None,
+    ) -> None:
         self.positions: dict[str, Position] = {}
+        self.initial: dict[str, tuple[Decimal, Decimal]] = {}
         self.results: list[FillResult] = []
         self.funding_events: list[Funding] = []
         self._seen: set[tuple[str, str]] = set()
         self.avg_entry_quantum = avg_entry_quantum
+        for opening in openings:
+            self.open_position(opening)
 
     def position(self, symbol: str) -> Position:
         return self.positions.setdefault(symbol, Position(symbol))
 
+    def open_position(self, opening: OpeningPosition) -> Position:
+        if opening.symbol in self.positions:
+            raise ValueError(f"position {opening.symbol} already exists")
+        position = Position(
+            symbol=opening.symbol, qty=opening.qty, avg_entry=opening.avg_entry
+        )
+        self.positions[opening.symbol] = position
+        self.initial[opening.symbol] = (opening.qty, opening.avg_entry)
+        return position
+
     def apply(self, fill: Fill) -> FillResult:
+        if fill.symbol not in self.initial:
+            position = self.position(fill.symbol)
+            self.initial[fill.symbol] = (position.qty, position.avg_entry)
         if fill.trade_id:
             key = (fill.symbol, fill.trade_id)
             if key in self._seen:
@@ -131,8 +152,10 @@ class Ledger:
         self.results.append(result)
         return result
 
-    def apply_many(self, fills: list[Fill]) -> list[FillResult]:
-        ordered = sorted(fills, key=lambda f: f.ts)
+    def apply_many(
+        self, fills: list[Fill], sort_by_time: bool = True
+    ) -> list[FillResult]:
+        ordered = sorted(fills, key=lambda f: f.ts) if sort_by_time else list(fills)
         return [self.apply(f) for f in ordered]
 
     def apply_funding(self, funding: Funding) -> Decimal:

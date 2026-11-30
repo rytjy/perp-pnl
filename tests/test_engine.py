@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from perp_pnl.adapters import hyperliquid
 from perp_pnl.engine import DuplicateFillError, Ledger, apply_fill, funding_amount
-from perp_pnl.models import Fill, Funding, Position, Side
+from perp_pnl.models import Fill, Funding, OpeningPosition, Position, Side
 from perp_pnl.reconcile import reconcile
 
 
@@ -74,6 +74,20 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(pos.fees, D("0.2"))
         self.assertAlmostEqual(float(pos.net), 9.85, places=12)
 
+    def test_opening_long(self):
+        ledger = Ledger(openings=[OpeningPosition("BTC", D("1"), D("100"))])
+        result = ledger.apply(fill("sell", "1", "110"))
+        self.assertEqual(result.realized, D("10"))
+        self.assertEqual(ledger.position("BTC").qty, D("0"))
+        summary = reconcile(ledger)[0]
+        self.assertEqual(summary.opening_qty, D("1"))
+        self.assertEqual(summary.opening_avg_entry, D("100"))
+
+    def test_opening_short(self):
+        ledger = Ledger(openings=[OpeningPosition("BTC", D("-1"), D("100"))])
+        result = ledger.apply(fill("buy", "1", "90"))
+        self.assertEqual(result.realized, D("10"))
+
     def test_duplicate_trade_id(self):
         ledger = Ledger()
         ledger.apply(fill("buy", "1", "100", tid="t1"))
@@ -100,6 +114,7 @@ class EngineTest(unittest.TestCase):
 
 
 REAL_FILLS = Path("/root/defi-practice/hunt-kit/trading_edge/fills.csv")
+REAL_JSON = Path("/root/defi-practice/hunt-kit/trading_edge/raw_fills.json")
 
 
 class RealStatementTest(unittest.TestCase):
@@ -112,6 +127,20 @@ class RealStatementTest(unittest.TestCase):
         self.assertEqual(
             {s.symbol for s in summaries}, {"BTC", "DOGE", "ETH", "HYPE", "XRP"}
         )
+        self.assertEqual(sum(s.fills for s in summaries), len(fills))
+        for summary in summaries:
+            self.assertTrue(
+                summary.ok,
+                f"{summary.symbol} delta={summary.realized_delta} breaks={summary.breaks[:3]}",
+            )
+
+    @unittest.skipUnless(REAL_JSON.exists(), "real Hyperliquid JSON not present")
+    def test_real_hyperliquid_json_statement(self):
+        fills, starts = hyperliquid.read_fills_json(REAL_JSON)
+        self.assertEqual(set(starts.values()), {D("0")})
+        ledger = Ledger()
+        ledger.apply_many(fills, sort_by_time=False)
+        summaries = reconcile(ledger, tolerance=D("0.01"))
         self.assertEqual(sum(s.fills for s in summaries), len(fills))
         for summary in summaries:
             self.assertTrue(
