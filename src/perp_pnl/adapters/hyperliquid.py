@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from ..models import Fill, Side
+from ..models import Fill, Funding, Side
 from .canonical import _dec
 
 REQUIRED = ("dt", "coin", "side", "px", "sz", "fee")
@@ -165,3 +165,51 @@ def read_fills_json(
     if not fills:
         raise ValueError(f"{path}: no fills" + (f" for {symbol}" if symbol else ""))
     return fills, starts
+
+
+def read_funding_json(
+    path: str | Path, symbol: str | None = None
+) -> list[Funding]:
+    """Read Hyperliquid raw funding history (delta.type == 'funding').
+
+    The statement gives usdc, szi and fundingRate but no mark price, so the
+    amount is booked as reported and not recomputed from a mark.
+    """
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(data, list) or not data:
+        raise ValueError(f"{path}: expected a non-empty JSON array")
+
+    events: list[Funding] = []
+    for index, entry in enumerate(data):
+        try:
+            delta = entry.get("delta") or {}
+            if delta.get("type") != "funding":
+                continue
+            coin = str(delta["coin"])
+            if symbol and coin != symbol:
+                continue
+            usdc = Decimal(str(delta["usdc"]))
+            events.append(
+                Funding(
+                    ts=datetime.fromtimestamp(
+                        int(entry["time"]) / 1000, tz=timezone.utc
+                    ),
+                    symbol=coin,
+                    amount=usdc,
+                    rate=Decimal(str(delta["fundingRate"])),
+                    position_qty=Decimal(str(delta["szi"])),
+                    reported_amount=usdc,
+                    event_id=f"{entry['time']}-{coin}-{index}",
+                )
+            )
+        except Exception as exc:
+            raise ValueError(f"{path}: entry {index}: {exc}") from exc
+
+    if not events:
+        raise ValueError(f"{path}: no funding events" + (f" for {symbol}" if symbol else ""))
+    events.sort(key=lambda event: event.ts)
+    return events

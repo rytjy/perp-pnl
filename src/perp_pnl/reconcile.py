@@ -21,6 +21,16 @@ class Break:
 
 
 @dataclass(frozen=True, slots=True)
+class FundingBreak:
+    ts: str
+    symbol: str
+    kind: str  # "amount" or "position"
+    computed: Decimal | None
+    reported: Decimal
+    delta: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolSummary:
     symbol: str
     opening_qty: Decimal
@@ -31,6 +41,10 @@ class SymbolSummary:
     reported_realized: Decimal | None
     computed_fees: Decimal
     funding: Decimal
+    funding_events: int
+    funding_computed: Decimal | None
+    funding_reported: Decimal
+    funding_breaks: tuple[FundingBreak, ...]
     breaks: tuple[Break, ...]
     tolerance: Decimal
 
@@ -51,8 +65,14 @@ class SymbolSummary:
         return self.computed_realized - self.reported_realized
 
     @property
+    def funding_delta(self) -> Decimal | None:
+        if self.funding_computed is None:
+            return None
+        return self.funding_computed - self.funding_reported
+
+    @property
     def ok(self) -> bool:
-        if self.breaks:
+        if self.breaks or self.funding_breaks:
             return False
         if self.fills and self.compared_fills == self.fills:
             delta = self.realized_delta
@@ -61,10 +81,19 @@ class SymbolSummary:
         return True
 
 
+def _position_at(ledger: Ledger, symbol: str, ts) -> Decimal:
+    qty, _ = ledger.initial.get(symbol, (Decimal("0"), Decimal("0")))
+    for result in ledger.results:
+        if result.fill.symbol == symbol and result.fill.ts <= ts:
+            qty += result.fill.signed_qty
+    return qty
+
+
 def reconcile(
     ledger: Ledger,
     tolerance: Decimal = Decimal("0.000001"),
     symbol: str | None = None,
+    position_tolerance: Decimal = Decimal("0.00000001"),
 ) -> list[SymbolSummary]:
     """Build one summary per symbol.
 
@@ -77,16 +106,15 @@ def reconcile(
             continue
         by_symbol.setdefault(result.fill.symbol, []).append(result)
 
-    funding_by_symbol: dict[str, Decimal] = {}
+    funding_by_symbol: dict[str, list] = {}
     for event in ledger.funding_events:
         if symbol and event.symbol != symbol:
             continue
-        funding_by_symbol[event.symbol] = (
-            funding_by_symbol.get(event.symbol, Decimal("0")) + event.amount
-        )
+        funding_by_symbol.setdefault(event.symbol, []).append(event)
 
     summaries: list[SymbolSummary] = []
-    for sym, results in sorted(by_symbol.items()):
+    for sym in sorted(set(by_symbol) | set(funding_by_symbol)):
+        results = by_symbol.get(sym, [])
         computed_realized = sum((r.realized for r in results), Decimal("0"))
         fees = sum((r.fill.fee for r in results), Decimal("0"))
         compared = [r for r in results if r.fill.exchange_pnl is not None]
@@ -120,6 +148,44 @@ def reconcile(
         opening_qty, opening_avg = ledger.initial.get(
             sym, (Decimal("0"), Decimal("0"))
         )
+        events = funding_by_symbol.get(sym, [])
+        booked = sum((e.amount for e in events), Decimal("0"))
+        funding_computed = (
+            sum((e.computed for e in events), Decimal("0"))
+            if events and all(e.computed is not None for e in events)
+            else None
+        )
+        funding_reported = sum((e.reported for e in events), Decimal("0"))
+        funding_breaks: list[FundingBreak] = []
+        for event in events:
+            if event.position_qty is not None:
+                ledger_pos = _position_at(ledger, sym, event.ts)
+                delta = ledger_pos - event.position_qty
+                if abs(delta) > position_tolerance:
+                    funding_breaks.append(
+                        FundingBreak(
+                            ts=event.ts.isoformat(),
+                            symbol=sym,
+                            kind="position",
+                            computed=ledger_pos,
+                            reported=event.position_qty,
+                            delta=delta,
+                        )
+                    )
+            if event.computed is not None:
+                delta = event.computed - event.reported
+                if abs(delta) > tolerance:
+                    funding_breaks.append(
+                        FundingBreak(
+                            ts=event.ts.isoformat(),
+                            symbol=sym,
+                            kind="amount",
+                            computed=event.computed,
+                            reported=event.reported,
+                            delta=delta,
+                        )
+                    )
+        funding_breaks.sort(key=lambda b: abs(b.delta), reverse=True)
         summaries.append(
             SymbolSummary(
                 symbol=sym,
@@ -130,7 +196,11 @@ def reconcile(
                 computed_realized=computed_realized,
                 reported_realized=reported,
                 computed_fees=fees,
-                funding=funding_by_symbol.get(sym, Decimal("0")),
+                funding=booked,
+                funding_events=len(events),
+                funding_computed=funding_computed,
+                funding_reported=funding_reported,
+                funding_breaks=tuple(funding_breaks),
                 breaks=tuple(breaks),
                 tolerance=tolerance,
             )
@@ -172,6 +242,40 @@ def format_markdown(
             for s in opened
         )
         lines.append(f"opening basis: {basis}")
+    if any(s.funding_events for s in summaries):
+        lines.extend(
+            [
+                "",
+                "## funding",
+                "",
+                "| symbol | events | booked | computed | statement | delta | breaks |",
+                "|---|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for s in summaries:
+            if not s.funding_events:
+                continue
+            lines.append(
+                f"| {s.symbol} | {s.funding_events} | {_fmt(s.funding)} | "
+                f"{_fmt(s.funding_computed)} | {_fmt(s.funding_reported)} | "
+                f"{_fmt(s.funding_delta)} | {len(s.funding_breaks)} |"
+            )
+        funding_breaks = [b for s in summaries for b in s.funding_breaks]
+        if funding_breaks and show_breaks:
+            lines.extend(
+                [
+                    "",
+                    f"### funding breaks (top {min(show_breaks, len(funding_breaks))})",
+                    "",
+                    "| ts | symbol | kind | ledger/computed | statement | delta |",
+                    "|---|---|---|---:|---:|---:|",
+                ]
+            )
+            for b in funding_breaks[:show_breaks]:
+                lines.append(
+                    f"| {b.ts} | {b.symbol} | {b.kind} | {_fmt(b.computed)} | "
+                    f"{_fmt(b.reported)} | {_fmt(b.delta)} |"
+                )
     if any(s.compared_fills and s.compared_fills < s.fills for s in summaries):
         lines.append("")
         lines.append("note: partial statement; aggregate comparison skipped for those symbols.")

@@ -87,12 +87,26 @@ class Funding:
     rate: Decimal | None = None
     position_qty: Decimal | None = None
     mark_price: Decimal | None = None
+    reported_amount: Decimal | None = None
+    event_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.ts.tzinfo is None:
             raise ValueError("Funding.ts must be timezone-aware")
         if not self.symbol:
             raise ValueError("Funding.symbol is required")
+
+    @property
+    def computed(self) -> Decimal | None:
+        """Rate-derived amount, when the statement provides a mark price."""
+        if self.rate is None or self.position_qty is None or self.mark_price is None:
+            return None
+        return -(self.position_qty * self.mark_price * self.rate)
+
+    @property
+    def reported(self) -> Decimal:
+        """Statement amount; falls back to the booked amount."""
+        return self.amount if self.reported_amount is None else self.reported_amount
 
 
 @dataclass(frozen=True, slots=True)

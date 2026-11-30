@@ -104,6 +104,82 @@ class EngineTest(unittest.TestCase):
         )
         self.assertEqual(ledger.position("BTC").realized, D("10"))
 
+    def test_funding_computed(self):
+        event = Funding(
+            utc(),
+            "BTC",
+            D("-0.01"),
+            rate=D("0.0001"),
+            position_qty=D("1"),
+            mark_price=D("100"),
+        )
+        self.assertEqual(event.computed, D("-0.01"))
+        self.assertEqual(event.reported, D("-0.01"))
+
+    def test_funding_without_mark_has_no_computed(self):
+        event = Funding(
+            utc(), "BTC", D("0.01"), rate=D("0.0001"), position_qty=D("1")
+        )
+        self.assertIsNone(event.computed)
+
+    def test_funding_amount_break(self):
+        ledger = Ledger()
+        ledger.apply(fill("buy", "1", "100", t=utc(1)))
+        ledger.apply_funding(
+            Funding(
+                utc(1, 1),
+                "BTC",
+                D("0.02"),
+                rate=D("0.0001"),
+                position_qty=D("1"),
+                mark_price=D("100"),
+            )
+        )
+        summary = reconcile(ledger, tolerance=D("0.001"))[0]
+        self.assertFalse(summary.ok)
+        self.assertEqual([b.kind for b in summary.funding_breaks], ["amount"])
+        self.assertEqual(summary.funding_breaks[0].delta, D("-0.03"))
+
+    def test_funding_position_break(self):
+        ledger = Ledger()
+        ledger.apply(fill("buy", "1", "100", t=utc(1)))
+        ledger.apply_funding(
+            Funding(
+                utc(1, 1),
+                "BTC",
+                D("0.01"),
+                rate=D("0.0001"),
+                position_qty=D("-1"),
+                mark_price=D("100"),
+                reported_amount=D("0.01"),
+            )
+        )
+        summary = reconcile(ledger, tolerance=D("0.001"))[0]
+        self.assertFalse(summary.ok)
+        self.assertEqual([b.kind for b in summary.funding_breaks], ["position"])
+        self.assertEqual(summary.funding_breaks[0].delta, D("2"))
+
+    def test_funding_reconciles(self):
+        ledger = Ledger()
+        ledger.apply(fill("buy", "1", "100", t=utc(1)))
+        ledger.apply_funding(
+            Funding(
+                utc(1, 1),
+                "BTC",
+                D("-0.01"),
+                rate=D("0.0001"),
+                position_qty=D("1"),
+                mark_price=D("100"),
+                reported_amount=D("-0.01"),
+            )
+        )
+        summary = reconcile(ledger, tolerance=D("0.001"))[0]
+        self.assertTrue(summary.ok)
+        self.assertEqual(summary.funding_events, 1)
+        self.assertEqual(summary.funding_computed, D("-0.01"))
+        self.assertEqual(summary.funding_reported, D("-0.01"))
+        self.assertEqual(summary.funding_delta, D("0"))
+
     def test_funding_sign(self):
         self.assertEqual(funding_amount(D("1"), D("100"), D("0.0001")), D("-0.01"))
         self.assertEqual(funding_amount(D("-1"), D("100"), D("0.0001")), D("0.01"))

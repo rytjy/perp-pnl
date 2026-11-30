@@ -61,7 +61,13 @@ def _build_ledger(args: argparse.Namespace) -> Ledger:
     )
     ledger.apply_many(fills, sort_by_time=args.format != "hyperliquid-json")
     if args.funding:
-        for event in canonical.read_funding(args.funding):
+        if args.funding_format == "hyperliquid-json":
+            funding_events = hyperliquid.read_funding_json(
+                args.funding, symbol=args.symbol
+            )
+        else:
+            funding_events = canonical.read_funding(args.funding)
+        for event in funding_events:
             if args.symbol and event.symbol != args.symbol:
                 continue
             ledger.apply_funding(event)
@@ -84,6 +90,26 @@ def _summary_json(summary) -> dict:
         ),
         "fees": str(summary.computed_fees),
         "funding": str(summary.funding),
+        "funding_events": summary.funding_events,
+        "funding_computed": (
+            None
+            if summary.funding_computed is None
+            else str(summary.funding_computed)
+        ),
+        "funding_reported": str(summary.funding_reported),
+        "funding_delta": (
+            None if summary.funding_delta is None else str(summary.funding_delta)
+        ),
+        "funding_breaks": [
+            {
+                "ts": b.ts,
+                "kind": b.kind,
+                "computed": None if b.computed is None else str(b.computed),
+                "reported": str(b.reported),
+                "delta": str(b.delta),
+            }
+            for b in summary.funding_breaks
+        ],
         "ok": summary.ok,
         "breaks": [
             {
@@ -118,7 +144,12 @@ def _parser() -> argparse.ArgumentParser:
         "--openings",
         help="opening positions CSV: symbol,qty,avg_entry",
     )
-    rec.add_argument("--funding", help="canonical funding CSV: ts,symbol,amount")
+    rec.add_argument("--funding", help="funding statement path")
+    rec.add_argument(
+        "--funding-format",
+        choices=("canonical", "hyperliquid-json"),
+        default="canonical",
+    )
     rec.add_argument("--symbol", help="limit to one symbol")
     rec.add_argument("--tol", type=_decimal, default=Decimal("0.01"))
     rec.add_argument(

@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from perp_pnl.adapters import canonical, htx, hyperliquid
 from perp_pnl.models import OpeningPosition, Side
 
+REAL_FUNDING = Path("/root/defi-practice/hunt-kit/trading_edge/raw_funding.json")
+
 
 def write_temp(text: str) -> str:
     fd, path = tempfile.mkstemp(suffix=".csv")
@@ -113,6 +115,42 @@ class OpeningsTest(unittest.TestCase):
                 canonical.read_openings(path)
         finally:
             os.unlink(path)
+
+
+class FundingJsonTest(unittest.TestCase):
+    def test_read_funding_fixture(self):
+        data = [
+            {
+                "time": 1000,
+                "delta": {
+                    "type": "funding",
+                    "coin": "BTC",
+                    "usdc": "0.01",
+                    "szi": "-1",
+                    "fundingRate": "0.0001",
+                },
+            }
+        ]
+        path = write_temp(json.dumps(data))
+        try:
+            events = hyperliquid.read_funding_json(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].amount, D("0.01"))
+        self.assertEqual(events[0].position_qty, D("-1"))
+        self.assertIsNone(events[0].computed)
+
+    @unittest.skipUnless(REAL_FUNDING.exists(), "real funding history not present")
+    def test_read_real_funding(self):
+        events = hyperliquid.read_funding_json(REAL_FUNDING)
+        self.assertEqual(len(events), 42)
+        self.assertEqual(
+            sum((e.amount for e in events), D("0")), D("-0.324821")
+        )
+        self.assertEqual(
+            {e.symbol for e in events}, {"BTC", "DOGE", "ETH", "HYPE"}
+        )
 
 
 class HyperliquidJsonTest(unittest.TestCase):

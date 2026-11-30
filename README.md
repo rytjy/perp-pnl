@@ -51,6 +51,19 @@ PYTHONPATH=src python3 -m perp_pnl reconcile \
 
 Expected tail: `result: OK`. Exit code 0.
 
+Add the real funding history:
+
+```bash
+PYTHONPATH=src python3 -m perp_pnl reconcile \
+  --format hyperliquid-json \
+  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json \
+  --funding /root/defi-practice/hunt-kit/trading_edge/raw_funding.json \
+  --funding-format hyperliquid-json
+```
+
+Expected: 42 funding events booked, and `result: BREAKS` with 12 position
+breaks because the fills export does not cover those trades. See limit 4.
+
 For a statement that truly starts mid-position, add an opening basis:
 
 ```bash
@@ -82,7 +95,11 @@ Source: `/root/defi-practice/hunt-kit/trading_edge/raw_fills.json`
 | HYPE | 19 | 3.33396 | 3.33396 | 0 | 0.746219 | 0 |
 | XRP | 4 | 0.0287 | 0.0287 | 0 | 0.018971 | 0 |
 
-Result at tolerance **0.01 USDT**: OK. 30 unit tests pass.
+Result at tolerance **0.01 USDT**: OK. 37 unit tests pass.
+
+Funding history adds 42 events and **-0.324821 USDT** booked across BTC, DOGE,
+ETH and HYPE. The position check fails at 12 of them (see limit 4), so the
+combined run correctly exits with `result: BREAKS`.
 
 ### Honest limits of this proof
 
@@ -99,10 +116,17 @@ Result at tolerance **0.01 USDT**: OK. 30 unit tests pass.
    permuted fills only reduce a position, but it is not authoritative for flips.
    Opening-basis support exists for statements that truly start mid-position and
    is covered by unit tests.
-3. **Funding is absent from this export.** The HTX funding check runs on a real
-   rate series (6,458 intervals, 2020-10-21 to 2026-08-15) but uses a constant
-   position/mark assumption. End-to-end funding reconciliation needs a statement
-   with funding rows.
+3. **Funding amounts are booked, not independently recomputed.** Hyperliquid
+   funding rows give `usdc`, `szi` and `fundingRate` but no mark price, so the
+   amount comes from the statement. The independent check is the position: at
+   each funding timestamp the fill-derived position must equal `szi`.
+4. **Funding history and fills do not cover the same trades.** At 12 of 42
+   funding events the exchange reports a non-zero `szi` while the fills subset is
+   flat (BTC -0.0134 on 06-29, ETH 0.2863 on 08-07). The fills export is
+   internally continuous but omits trades between export windows. This is a
+   data-coverage gap, not an arithmetic bug; a complete fills export is required
+   for an end-to-end funding proof. The HTX rate series check (6,458 intervals)
+   remains a separate constant-position sanity check.
 
 ## Opening positions
 
@@ -120,6 +144,23 @@ The Hyperliquid JSON adapter checks every fill's `startPosition` against the
 position reconstructed from previous fills and fails on a gap. If a symbol starts
 non-flat and no opening is supplied, the command exits with the required symbols
 and quantities instead of silently assuming a flat start.
+
+## Funding statements
+
+Canonical CSV:
+
+```csv
+ts,symbol,amount,rate,position_qty,mark_price,reported_amount
+2026-06-26T08:00:00Z,BTC,-0.012,0.0001,0.002,60000,-0.012
+```
+
+`amount` is booked; `reported_amount` is optional. When `rate`,
+`position_qty` and `mark_price` are all present, the computed amount is checked
+against the reported amount. When `position_qty` is present, it is always
+checked against the fill-derived position at that timestamp.
+
+Hyperliquid raw history uses `--funding-format hyperliquid-json`. Amounts come
+from `usdc`; `szi` is the statement position and is checked independently.
 
 ## Sign conventions
 
@@ -164,12 +205,12 @@ src/perp_pnl/
   reconcile.py     per-fill and aggregate comparison
   cli.py           reconcile / funding commands
   adapters/        canonical.py, hyperliquid.py, htx.py
-tests/             30 tests, including the real export
+tests/             37 tests, including real fills and funding
 examples/          canonical CSV samples
 ```
 
 ## Next steps
 
-1. Funding statement adapter; reconcile `funding` against exchange rows.
+1. Obtain a complete fills export covering the funding window; rerun funding.
 2. Add a second venue (HTX fills export) and compare the same engine.
 3. Only after 1-2: package metadata, CI, and a public README without local paths.
