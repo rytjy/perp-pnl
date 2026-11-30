@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "perp-pnl"
+version = "0.0.1"
+description = "Independent perpetual-futures PnL, funding and fee reconciliation"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+perp-pnl = "perp_pnl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
