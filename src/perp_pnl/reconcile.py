@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from decimal import Decimal
 
 from .engine import FillResult, Ledger
@@ -45,6 +46,7 @@ class SymbolSummary:
     funding_computed: Decimal | None
     funding_reported: Decimal
     funding_position_checked: int
+    funding_position_range_checked: int
     funding_position_skipped: int
     funding_breaks: tuple[FundingBreak, ...]
     breaks: tuple[Break, ...]
@@ -83,12 +85,47 @@ class SymbolSummary:
         return True
 
 
+# Aggregated funding rows (nSamples set) report the mean position over samples
+# taken inside one funding day; individual sample times are not published. An
+# exact instant check is impossible, so those rows get a necessary-condition
+# check: the reported mean must sit inside the day's position range.
+FUNDING_DAY = timedelta(days=1)
+
+
 def _position_at(ledger: Ledger, symbol: str, ts) -> Decimal:
     qty, _ = ledger.initial.get(symbol, (Decimal("0"), Decimal("0")))
     for result in ledger.results:
         if result.fill.symbol == symbol and result.fill.ts <= ts:
             qty += result.fill.signed_qty
     return qty
+
+
+def _position_range(ledger: Ledger, symbol: str, start, end) -> tuple[Decimal, Decimal] | None:
+    """Min/max position held over [start, end), or None without position history."""
+    qty, _ = ledger.initial.get(symbol, (Decimal("0"), Decimal("0")))
+    seen_before = qty != 0
+    positions: list[Decimal] = []
+    started = False
+    ordered = sorted(
+        (r for r in ledger.results if r.fill.symbol == symbol),
+        key=lambda r: r.fill.ts,
+    )
+    for result in ordered:
+        ts = result.fill.ts
+        if ts <= start:
+            qty += result.fill.signed_qty
+            seen_before = True
+        elif ts < end:
+            if not started:
+                positions.append(qty)
+                started = True
+            qty += result.fill.signed_qty
+            positions.append(qty)
+    if not seen_before and not positions:
+        return None
+    if not positions:
+        return qty, qty
+    return min(positions), max(positions)
 
 
 def reconcile(
@@ -160,13 +197,32 @@ def reconcile(
         funding_reported = sum((e.reported for e in events), Decimal("0"))
         funding_breaks: list[FundingBreak] = []
         position_checked = 0
+        position_range_checked = 0
         position_skipped = 0
         for event in events:
             if event.position_qty is not None:
                 if event.samples is not None:
-                    # Aggregated rows: szi is an average over hourly samples,
-                    # not an instantaneous position at the record timestamp.
-                    position_skipped += 1
+                    bounds = _position_range(
+                        ledger, sym, event.ts, event.ts + FUNDING_DAY
+                    )
+                    if bounds is None:
+                        position_skipped += 1
+                    else:
+                        position_range_checked += 1
+                        low, high = bounds
+                        qty = event.position_qty
+                        if qty < low or qty > high:
+                            bound = low if qty < low else high
+                            funding_breaks.append(
+                                FundingBreak(
+                                    ts=event.ts.isoformat(),
+                                    symbol=sym,
+                                    kind="position_range",
+                                    computed=bound,
+                                    reported=qty,
+                                    delta=qty - bound,
+                                )
+                            )
                 else:
                     position_checked += 1
                     ledger_pos = _position_at(ledger, sym, event.ts)
@@ -211,6 +267,7 @@ def reconcile(
                 funding_computed=funding_computed,
                 funding_reported=funding_reported,
                 funding_position_checked=position_checked,
+                funding_position_range_checked=position_range_checked,
                 funding_position_skipped=position_skipped,
                 funding_breaks=tuple(funding_breaks),
                 breaks=tuple(breaks),
@@ -260,8 +317,8 @@ def format_markdown(
                 "",
                 "## funding",
                 "",
-                "| symbol | events | booked | computed | statement | delta | checked | skipped | breaks |",
-                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+                "| symbol | events | booked | computed | statement | delta | exact | range | skipped | breaks |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for s in summaries:
@@ -271,7 +328,8 @@ def format_markdown(
                 f"| {s.symbol} | {s.funding_events} | {_fmt(s.funding)} | "
                 f"{_fmt(s.funding_computed)} | {_fmt(s.funding_reported)} | "
                 f"{_fmt(s.funding_delta)} | {s.funding_position_checked} | "
-                f"{s.funding_position_skipped} | {len(s.funding_breaks)} |"
+                f"{s.funding_position_range_checked} | {s.funding_position_skipped} | "
+                f"{len(s.funding_breaks)} |"
             )
         funding_breaks = [b for s in summaries for b in s.funding_breaks]
         if funding_breaks and show_breaks:

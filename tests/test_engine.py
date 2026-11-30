@@ -180,7 +180,29 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(summary.funding_reported, D("-0.01"))
         self.assertEqual(summary.funding_delta, D("0"))
 
-    def test_funding_aggregated_skips_position(self):
+    def test_funding_aggregated_checks_position_range(self):
+        # Aggregated rows report a mean over unpublished sample times. The mean
+        # must still fall inside the day's position range.
+        ledger = Ledger()
+        ledger.apply(fill("buy", "1", "100", t=utc(1)))
+        ledger.apply_funding(
+            Funding(
+                utc(1, 1),
+                "BTC",
+                D("-0.01"),
+                rate=D("0.0001"),
+                position_qty=D("1"),
+                reported_amount=D("-0.01"),
+                samples=8,
+            )
+        )
+        summary = reconcile(ledger, tolerance=D("0.001"))[0]
+        self.assertTrue(summary.ok)
+        self.assertEqual(summary.funding_position_checked, 0)
+        self.assertEqual(summary.funding_position_range_checked, 1)
+        self.assertEqual(summary.funding_position_skipped, 0)
+
+    def test_funding_aggregated_outside_range_is_break(self):
         ledger = Ledger()
         ledger.apply(fill("buy", "1", "100", t=utc(1)))
         ledger.apply_funding(
@@ -195,9 +217,9 @@ class EngineTest(unittest.TestCase):
             )
         )
         summary = reconcile(ledger, tolerance=D("0.001"))[0]
-        self.assertTrue(summary.ok)
-        self.assertEqual(summary.funding_position_checked, 0)
-        self.assertEqual(summary.funding_position_skipped, 1)
+        self.assertFalse(summary.ok)
+        self.assertEqual([b.kind for b in summary.funding_breaks], ["position_range"])
+        self.assertEqual(summary.funding_breaks[0].delta, D("-2"))
 
     def test_funding_sign(self):
         self.assertEqual(funding_amount(D("1"), D("100"), D("0.0001")), D("-0.01"))
@@ -247,7 +269,10 @@ class RealStatementTest(unittest.TestCase):
             sum(s.funding_position_checked for s in summaries), 24
         )
         self.assertEqual(
-            sum(s.funding_position_skipped for s in summaries), 18
+            sum(s.funding_position_range_checked for s in summaries), 18
+        )
+        self.assertEqual(
+            sum(s.funding_position_skipped for s in summaries), 0
         )
         self.assertEqual(
             sum((s.funding for s in summaries), D("0")), D("-0.324821")
