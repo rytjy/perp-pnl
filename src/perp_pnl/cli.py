@@ -100,6 +100,8 @@ def _summary_json(summary) -> dict:
         "funding_delta": (
             None if summary.funding_delta is None else str(summary.funding_delta)
         ),
+        "funding_position_checked": summary.funding_position_checked,
+        "funding_position_skipped": summary.funding_position_skipped,
         "funding_breaks": [
             {
                 "ts": b.ts,

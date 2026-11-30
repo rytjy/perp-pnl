@@ -204,6 +204,11 @@ def read_funding_json(
                     position_qty=Decimal(str(delta["szi"])),
                     reported_amount=usdc,
                     event_id=f"{entry['time']}-{coin}-{index}",
+                    samples=(
+                        int(delta["nSamples"])
+                        if delta.get("nSamples") is not None
+                        else None
+                    ),
                 )
             )
         except Exception as exc:

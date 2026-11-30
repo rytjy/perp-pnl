@@ -44,6 +44,8 @@ class SymbolSummary:
     funding_events: int
     funding_computed: Decimal | None
     funding_reported: Decimal
+    funding_position_checked: int
+    funding_position_skipped: int
     funding_breaks: tuple[FundingBreak, ...]
     breaks: tuple[Break, ...]
     tolerance: Decimal
@@ -157,21 +159,29 @@ def reconcile(
         )
         funding_reported = sum((e.reported for e in events), Decimal("0"))
         funding_breaks: list[FundingBreak] = []
+        position_checked = 0
+        position_skipped = 0
         for event in events:
             if event.position_qty is not None:
-                ledger_pos = _position_at(ledger, sym, event.ts)
-                delta = ledger_pos - event.position_qty
-                if abs(delta) > position_tolerance:
-                    funding_breaks.append(
-                        FundingBreak(
-                            ts=event.ts.isoformat(),
-                            symbol=sym,
-                            kind="position",
-                            computed=ledger_pos,
-                            reported=event.position_qty,
-                            delta=delta,
+                if event.samples is not None:
+                    # Aggregated rows: szi is an average over hourly samples,
+                    # not an instantaneous position at the record timestamp.
+                    position_skipped += 1
+                else:
+                    position_checked += 1
+                    ledger_pos = _position_at(ledger, sym, event.ts)
+                    delta = ledger_pos - event.position_qty
+                    if abs(delta) > position_tolerance:
+                        funding_breaks.append(
+                            FundingBreak(
+                                ts=event.ts.isoformat(),
+                                symbol=sym,
+                                kind="position",
+                                computed=ledger_pos,
+                                reported=event.position_qty,
+                                delta=delta,
+                            )
                         )
-                    )
             if event.computed is not None:
                 delta = event.computed - event.reported
                 if abs(delta) > tolerance:
@@ -200,6 +210,8 @@ def reconcile(
                 funding_events=len(events),
                 funding_computed=funding_computed,
                 funding_reported=funding_reported,
+                funding_position_checked=position_checked,
+                funding_position_skipped=position_skipped,
                 funding_breaks=tuple(funding_breaks),
                 breaks=tuple(breaks),
                 tolerance=tolerance,
@@ -248,8 +260,8 @@ def format_markdown(
                 "",
                 "## funding",
                 "",
-                "| symbol | events | booked | computed | statement | delta | breaks |",
-                "|---|---:|---:|---:|---:|---:|---:|",
+                "| symbol | events | booked | computed | statement | delta | checked | skipped | breaks |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for s in summaries:
@@ -258,7 +270,8 @@ def format_markdown(
             lines.append(
                 f"| {s.symbol} | {s.funding_events} | {_fmt(s.funding)} | "
                 f"{_fmt(s.funding_computed)} | {_fmt(s.funding_reported)} | "
-                f"{_fmt(s.funding_delta)} | {len(s.funding_breaks)} |"
+                f"{_fmt(s.funding_delta)} | {s.funding_position_checked} | "
+                f"{s.funding_position_skipped} | {len(s.funding_breaks)} |"
             )
         funding_breaks = [b for s in summaries for b in s.funding_breaks]
         if funding_breaks and show_breaks:

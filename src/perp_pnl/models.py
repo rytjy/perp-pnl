@@ -89,6 +89,7 @@ class Funding:
     mark_price: Decimal | None = None
     reported_amount: Decimal | None = None
     event_id: str | None = None
+    samples: int | None = None
 
     def __post_init__(self) -> None:
         if self.ts.tzinfo is None:

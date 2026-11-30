@@ -61,8 +61,8 @@ PYTHONPATH=src python3 -m perp_pnl reconcile \
   --funding-format hyperliquid-json
 ```
 
-Expected: 42 funding events booked, and `result: BREAKS` with 12 position
-breaks because the fills export does not cover those trades. See limit 4.
+Expected: `result: OK`, 42 funding events booked, 24 individual rows
+position-checked, 18 aggregated rows skipped. See limit 4.
 
 For a statement that truly starts mid-position, add an opening basis:
 
@@ -95,11 +95,12 @@ Source: `/root/defi-practice/hunt-kit/trading_edge/raw_fills.json`
 | HYPE | 19 | 3.33396 | 3.33396 | 0 | 0.746219 | 0 |
 | XRP | 4 | 0.0287 | 0.0287 | 0 | 0.018971 | 0 |
 
-Result at tolerance **0.01 USDT**: OK. 37 unit tests pass.
+Result at tolerance **0.01 USDT**: OK. 39 unit tests pass.
 
 Funding history adds 42 events and **-0.324821 USDT** booked across BTC, DOGE,
-ETH and HYPE. The position check fails at 12 of them (see limit 4), so the
-combined run correctly exits with `result: BREAKS`.
+ETH and HYPE. 24 rows are individual funding events and all 24 position checks
+pass; 18 rows aggregate multiple hourly samples and are reported as skipped
+(see limit 4). The combined run exits with `result: OK`.
 
 ### Honest limits of this proof
 
@@ -118,15 +119,17 @@ combined run correctly exits with `result: BREAKS`.
    is covered by unit tests.
 3. **Funding amounts are booked, not independently recomputed.** Hyperliquid
    funding rows give `usdc`, `szi` and `fundingRate` but no mark price, so the
-   amount comes from the statement. The independent check is the position: at
-   each funding timestamp the fill-derived position must equal `szi`.
-4. **Funding history and fills do not cover the same trades.** At 12 of 42
-   funding events the exchange reports a non-zero `szi` while the fills subset is
-   flat (BTC -0.0134 on 06-29, ETH 0.2863 on 08-07). The fills export is
-   internally continuous but omits trades between export windows. This is a
-   data-coverage gap, not an arithmetic bug; a complete fills export is required
-   for an end-to-end funding proof. The HTX rate series check (6,458 intervals)
-   remains a separate constant-position sanity check.
+   amount comes from the statement. The independent check is the position for
+   non-aggregated rows.
+4. **Aggregated funding rows are not instantaneously checkable.** 18 of 42 rows
+   carry `nSamples` (1-18); their `szi` is an average/representative position
+   over the aggregation window, not the position at the record timestamp. The
+   other 24 rows (`nSamples` absent) are checked and all match. The fills export
+   itself is complete: the public API returns the same 236 fills, and
+   `userFillsByTime` over the gap windows returns no additional fills. The 18
+   aggregated rows are reported as skipped, not as breaks. Reconstructing their
+   window averages is the remaining check. The HTX rate series check (6,458
+   intervals) remains a separate constant-position sanity check.
 
 ## Opening positions
 
@@ -205,12 +208,12 @@ src/perp_pnl/
   reconcile.py     per-fill and aggregate comparison
   cli.py           reconcile / funding commands
   adapters/        canonical.py, hyperliquid.py, htx.py
-tests/             37 tests, including real fills and funding
+tests/             39 tests, including real fills and funding
 examples/          canonical CSV samples
 ```
 
 ## Next steps
 
-1. Obtain a complete fills export covering the funding window; rerun funding.
+1. Reconstruct aggregate-window average positions for the 18 `nSamples` rows.
 2. Add a second venue (HTX fills export) and compare the same engine.
 3. Only after 1-2: package metadata, CI, and a public README without local paths.

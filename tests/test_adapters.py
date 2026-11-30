@@ -151,6 +151,8 @@ class FundingJsonTest(unittest.TestCase):
         self.assertEqual(
             {e.symbol for e in events}, {"BTC", "DOGE", "ETH", "HYPE"}
         )
+        self.assertEqual(sum(1 for e in events if e.samples is None), 24)
+        self.assertEqual(sum(1 for e in events if e.samples is not None), 18)
 
 
 class HyperliquidJsonTest(unittest.TestCase):

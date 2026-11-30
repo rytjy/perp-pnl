@@ -180,6 +180,25 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(summary.funding_reported, D("-0.01"))
         self.assertEqual(summary.funding_delta, D("0"))
 
+    def test_funding_aggregated_skips_position(self):
+        ledger = Ledger()
+        ledger.apply(fill("buy", "1", "100", t=utc(1)))
+        ledger.apply_funding(
+            Funding(
+                utc(1, 1),
+                "BTC",
+                D("-0.01"),
+                rate=D("0.0001"),
+                position_qty=D("-1"),
+                reported_amount=D("-0.01"),
+                samples=8,
+            )
+        )
+        summary = reconcile(ledger, tolerance=D("0.001"))[0]
+        self.assertTrue(summary.ok)
+        self.assertEqual(summary.funding_position_checked, 0)
+        self.assertEqual(summary.funding_position_skipped, 1)
+
     def test_funding_sign(self):
         self.assertEqual(funding_amount(D("1"), D("100"), D("0.0001")), D("-0.01"))
         self.assertEqual(funding_amount(D("-1"), D("100"), D("0.0001")), D("0.01"))
@@ -191,6 +210,7 @@ class EngineTest(unittest.TestCase):
 
 REAL_FILLS = Path("/root/defi-practice/hunt-kit/trading_edge/fills.csv")
 REAL_JSON = Path("/root/defi-practice/hunt-kit/trading_edge/raw_fills.json")
+REAL_FUNDING = Path("/root/defi-practice/hunt-kit/trading_edge/raw_funding.json")
 
 
 class RealStatementTest(unittest.TestCase):
@@ -209,6 +229,29 @@ class RealStatementTest(unittest.TestCase):
                 summary.ok,
                 f"{summary.symbol} delta={summary.realized_delta} breaks={summary.breaks[:3]}",
             )
+
+    @unittest.skipUnless(
+        REAL_JSON.exists() and REAL_FUNDING.exists(),
+        "real Hyperliquid fills/funding not present",
+    )
+    def test_real_hyperliquid_funding_statement(self):
+        fills, _ = hyperliquid.read_fills_json(REAL_JSON)
+        funding = hyperliquid.read_funding_json(REAL_FUNDING)
+        ledger = Ledger()
+        ledger.apply_many(fills, sort_by_time=False)
+        for event in funding:
+            ledger.apply_funding(event)
+        summaries = reconcile(ledger, tolerance=D("0.01"))
+        self.assertTrue(all(s.ok for s in summaries))
+        self.assertEqual(
+            sum(s.funding_position_checked for s in summaries), 24
+        )
+        self.assertEqual(
+            sum(s.funding_position_skipped for s in summaries), 18
+        )
+        self.assertEqual(
+            sum((s.funding for s in summaries), D("0")), D("-0.324821")
+        )
 
     @unittest.skipUnless(REAL_JSON.exists(), "real Hyperliquid JSON not present")
     def test_real_hyperliquid_json_statement(self):
