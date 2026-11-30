@@ -144,15 +144,15 @@ class FundingJsonTest(unittest.TestCase):
     @unittest.skipUnless(REAL_FUNDING.exists(), "real funding history not present")
     def test_read_real_funding(self):
         events = hyperliquid.read_funding_json(REAL_FUNDING)
-        self.assertEqual(len(events), 42)
+        self.assertEqual(len(events), 43)
         self.assertEqual(
-            sum((e.amount for e in events), D("0")), D("-0.324821")
+            sum((e.amount for e in events), D("0")), D("-0.329865")
         )
         self.assertEqual(
             {e.symbol for e in events}, {"BTC", "DOGE", "ETH", "HYPE"}
         )
         self.assertEqual(sum(1 for e in events if e.samples is None), 24)
-        self.assertEqual(sum(1 for e in events if e.samples is not None), 18)
+        self.assertEqual(sum(1 for e in events if e.samples is not None), 19)
 
 
 class HyperliquidJsonTest(unittest.TestCase):

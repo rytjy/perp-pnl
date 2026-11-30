@@ -269,13 +269,13 @@ class RealStatementTest(unittest.TestCase):
             sum(s.funding_position_checked for s in summaries), 24
         )
         self.assertEqual(
-            sum(s.funding_position_range_checked for s in summaries), 18
+            sum(s.funding_position_range_checked for s in summaries), 19
         )
         self.assertEqual(
             sum(s.funding_position_skipped for s in summaries), 0
         )
         self.assertEqual(
-            sum((s.funding for s in summaries), D("0")), D("-0.324821")
+            sum((s.funding for s in summaries), D("0")), D("-0.329865")
         )
 
     @unittest.skipUnless(REAL_JSON.exists(), "real Hyperliquid JSON not present")

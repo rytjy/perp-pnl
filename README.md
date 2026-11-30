@@ -61,8 +61,8 @@ PYTHONPATH=src python3 -m perp_pnl reconcile \
   --funding-format hyperliquid-json
 ```
 
-Expected: `result: OK`, 42 funding events booked, 24 individual rows
-position-checked exactly, 18 aggregated rows range-checked. See limit 4.
+Expected: `result: OK`, 43 funding events booked, 24 individual rows
+position-checked exactly, 19 aggregated rows range-checked. See limit 4.
 
 For a statement that truly starts mid-position, add an opening basis:
 
@@ -97,9 +97,9 @@ Source: `/root/defi-practice/hunt-kit/trading_edge/raw_fills.json`
 
 Result at tolerance **0.01 USDT**: OK. 39 unit tests pass.
 
-Funding history adds 42 events and **-0.324821 USDT** booked across BTC, DOGE,
+Funding history adds 43 events and **-0.329865 USDT** booked across BTC, DOGE,
 ETH and HYPE. 24 rows are individual funding events and all 24 exact position
-checks pass; 18 rows aggregate the samples of one funding day and are
+checks pass; 19 rows aggregate the samples of one funding day and are
 range-checked (see limit 4). The combined run exits with `result: OK`.
 
 ### Honest limits of this proof
@@ -121,14 +121,14 @@ range-checked (see limit 4). The combined run exits with `result: OK`.
    funding rows give `usdc`, `szi` and `fundingRate` but no mark price, so the
    amount comes from the statement. The independent check is the position for
    non-aggregated rows.
-4. **Aggregated funding rows are only range-checkable.** 18 of 43 API rows carry
+4. **Aggregated funding rows are only range-checkable.** 19 of 43 rows carry
    `nSamples` (1-18). Evidence from the live account: `08-07 00:00 ETH szi
    0.2863` matches a position held only `13:00-14:05` that same day, and
    `06-29 00:00 BTC szi -0.0134` matches a position held at `11:59-12:01`. So a
    row is a day aggregate stamped at the day start, `szi` is the mean position
    across samples whose timestamps are not published, and an exact instant check
    is impossible. These rows are checked for the necessary condition that `szi`
-   lies inside that day's position range; all 18 pass. The 24 rows without
+   lies inside that day's position range; all 19 pass. The 24 rows without
    `nSamples` are exact checks and all pass. The fills export itself is complete:
    the public API returns the same 236 fills, `userFillsByTime` over the gap
    windows returns none, and `startPosition` chains every fill once
@@ -220,6 +220,6 @@ examples/          canonical CSV samples
 
 ## Next steps
 
-1. Reconstruct aggregate-window average positions for the 18 `nSamples` rows.
+1. Reconstruct aggregate-window average positions for the 19 `nSamples` rows.
 2. Add a second venue (HTX fills export) and compare the same engine.
 3. Only after 1-2: package metadata, CI, and a public README without local paths.
