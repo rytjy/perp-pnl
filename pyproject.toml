@@ -4,13 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "perp-pnl"
-version = "0.0.1"
+version = "0.1.1"
 description = "Independent perpetual-futures PnL, funding and fee reconciliation"
+readme = "README.md"
+authors = [{name = "rtjy"}]
+keywords = ["perpetual-futures", "funding", "pnl", "reconciliation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Office/Business :: Financial :: Accounting",
+]
 requires-python = ">=3.10"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/rytjy/perp-pnl"
+Source = "https://github.com/rytjy/perp-pnl"
+Issues = "https://github.com/rytjy/perp-pnl/issues"
+
 [project.scripts]
 perp-pnl = "perp_pnl.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

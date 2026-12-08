@@ -2,23 +2,23 @@
 
 Independent perpetual-futures PnL, funding and fee reconciliation.
 
-Status: **v0.0.1, closed out 2026-11-30**. Local only. No remote, no package
-publication, no exchange connectivity, no order placement.
+Status: **v0.1.0, first public release (2026-12-08)**. Installable, local only;
+no exchange connectivity, no order placement.
 
-### Why it stops here
+### Scope
 
 The first proof is done: a real Hyperliquid statement reconciles at 0.01 USDT
 (236 fills, 43 funding rows, 40 unit tests). The planned second venue was HTX
 fills, but there is no recoverable source: no local or VPS export exists and
 the HTX futures API keys expired in 2026-09. Only the HTX funding-rate series
-survives and is used as a separate constant-position sanity check. Without a
-second real statement the "independent of any one exchange" claim is untested,
-so the project is archived rather than published as more than a skeleton.
+survives and is used as a separate constant-position sanity check. Treat the
+"independent of any one exchange" property as **tested on Hyperliquid only**
+until a second real statement is added.
 
 ## Why
 
 freqtrade, hummingbot and nautilus_trader each compute funding/PnL their own way
-and disagree with exchange statements (hummingbot#7591, nautilus#4937,
+and disagree with exchange statements (hummingbot#7591, nautechsystems/nautilus_trader#4937 (closed),
 ccxt#27155). This package is one independent ledger: fills in, statement out.
 
 ## What it does
