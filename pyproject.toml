@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "perp-pnl"
-version = "0.1.1"
+version = "0.1.2"
 description = "Independent perpetual-futures PnL, funding and fee reconciliation"
 readme = "README.md"
 authors = [{name = "rtjy"}]

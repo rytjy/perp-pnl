@@ -2,7 +2,7 @@
 
 Independent perpetual-futures PnL, funding and fee reconciliation.
 
-Status: **v0.1.0, first public release (2026-12-08)**. Installable, local only;
+Status: **v0.1.2, first public release (2026-12-08)**. Installable, local only;
 no exchange connectivity, no order placement.
 
 ### Scope
@@ -42,57 +42,48 @@ ccxt#27155). This package is one independent ledger: fills in, statement out.
 
 ## Quick start
 
-No install required:
+Install and run it against the tiny sample below (also in `examples/`). No
+exchange account, API key or network access is involved.
 
 ```bash
-cd /root/perp-pnl
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+python3 -m venv .venv && . .venv/bin/activate
+pip install perp-pnl
 ```
 
-Reconcile the real Hyperliquid export used for the first proof. The raw JSON is
-authoritative because it carries `startPosition`; the CSV path preserves file
-order and is kept for compatibility:
+`fills.csv`
+
+```csv
+ts,symbol,side,qty,price,fee,trade_id,exchange_pnl
+2026-06-26T05:55:05Z,BTC,buy,0.002,59896.0,0.053906,t1,0
+2026-06-26T09:00:00Z,BTC,sell,0.002,59900.0,0.05391,t2,0.008
+```
+
+`funding.csv`
+
+```csv
+ts,symbol,amount,rate,position_qty,mark_price
+2026-06-26T08:00:00Z,BTC,-0.012,0.0001,0.002,60000
+```
 
 ```bash
-PYTHONPATH=src python3 -m perp_pnl reconcile \
-  --format hyperliquid-json \
-  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json
+perp-pnl reconcile --format canonical --fills fills.csv --funding funding.csv
 ```
 
-Expected tail: `result: OK`. Exit code 0.
+Expected: one BTC row with `breaks = 0`, `funding exact = 1`, and
+`result: OK` as the last line of the fills section. Exit code 0.
 
-Add the real funding history:
+To see what a break looks like, change a price or a fee in `fills.csv` and run
+it again: exit code becomes 1 and `--show-breaks 5` prints the rows.
 
-```bash
-PYTHONPATH=src python3 -m perp_pnl reconcile \
-  --format hyperliquid-json \
-  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json \
-  --funding /root/defi-practice/hunt-kit/trading_edge/raw_funding.json \
-  --funding-format hyperliquid-json
-```
-
-Expected: `result: OK`, 43 funding events booked, 24 individual rows
-position-checked exactly, 19 aggregated rows range-checked. See limit 4.
-
-For a statement that truly starts mid-position, add an opening basis:
-
-```bash
-PYTHONPATH=src python3 -m perp_pnl reconcile \
-  --format hyperliquid-json \
-  --fills /root/defi-practice/hunt-kit/trading_edge/raw_fills.json \
-  --openings openings.csv
-```
-
-Check a funding-rate series (real HTX BTC rates, constant-position assumption):
-
-```bash
-PYTHONPATH=src python3 -m perp_pnl funding \
-  --format htx \
-  --file /root/.openclaw/workspace/htx_btc_funding.csv \
-  --symbol BTC --position-qty -0.01 --mark-price 60000
-```
+`side` is `buy`/`sell`; `qty` is always positive; `exchange_pnl` is the
+statement's per-fill closed PnL, and may be omitted or left empty if your export
+does not carry it (then no per-fill comparison is made).
 
 ## Verified run (2026-11-30)
+
+The numbers below come from the author's own account, not from a package user.
+They are kept as the record of the first proof; the paths are local to the
+author's machine and will not exist for anyone else.
 
 Source: `/root/defi-practice/hunt-kit/trading_edge/raw_fills.json`
 (236 fills, 5 symbols, Hyperliquid). The CSV export produces the same table.
